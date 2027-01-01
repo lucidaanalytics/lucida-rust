@@ -1,0 +1,353 @@
+{
+ "format": "lucida-flag-vectors/1",
+ "description": "Operator round-out (LC-ANA-191): is_date_exact (same UTC day; relative values resolve against context.now) and icontains_multi / not_icontains_multi (case-insensitive substring of any listed string). Missing properties match neither form on native flags.",
+ "hash_vectors": [],
+ "flags": [
+  {
+   "key": "r0_is_date_exact",
+   "type": "boolean",
+   "active": true,
+   "salt": "s",
+   "aggregation": {
+    "kind": "person"
+   },
+   "conditions": [
+    {
+     "filters": [
+      {
+       "type": "person",
+       "key": "p",
+       "op": "is_date_exact",
+       "value": "2026-01-01"
+      }
+     ],
+     "rollout_pct": 100
+    }
+   ]
+  },
+  {
+   "key": "r1_is_date_exact",
+   "type": "boolean",
+   "active": true,
+   "salt": "s",
+   "aggregation": {
+    "kind": "person"
+   },
+   "conditions": [
+    {
+     "filters": [
+      {
+       "type": "person",
+       "key": "p",
+       "op": "is_date_exact",
+       "value": "-7d"
+      }
+     ],
+     "rollout_pct": 100
+    }
+   ]
+  },
+  {
+   "key": "r2_icontains_multi",
+   "type": "boolean",
+   "active": true,
+   "salt": "s",
+   "aggregation": {
+    "kind": "person"
+   },
+   "conditions": [
+    {
+     "filters": [
+      {
+       "type": "person",
+       "key": "p",
+       "op": "icontains_multi",
+       "value": [
+        "ABC",
+        "xyz"
+       ]
+      }
+     ],
+     "rollout_pct": 100
+    }
+   ]
+  },
+  {
+   "key": "r3_not_icontains_multi",
+   "type": "boolean",
+   "active": true,
+   "salt": "s",
+   "aggregation": {
+    "kind": "person"
+   },
+   "conditions": [
+    {
+     "filters": [
+      {
+       "type": "person",
+       "key": "p",
+       "op": "not_icontains_multi",
+       "value": [
+        "ABC",
+        "xyz"
+       ]
+      }
+     ],
+     "rollout_pct": 100
+    }
+   ]
+  }
+ ],
+ "vectors": [
+  {
+   "name": "is_date_exact \"2026-01-01\" on \"2026-01-01\"",
+   "flag": "r0_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "2026-01-01"
+    }
+   },
+   "expected": {
+    "value": true,
+    "reason": "condition_match",
+    "condition_index": 0
+   }
+  },
+  {
+   "name": "is_date_exact \"2026-01-01\" on \"2026-01-01T23:59:59Z\"",
+   "flag": "r0_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "2026-01-01T23:59:59Z"
+    }
+   },
+   "expected": {
+    "value": true,
+    "reason": "condition_match",
+    "condition_index": 0
+   }
+  },
+  {
+   "name": "is_date_exact \"2026-01-01\" on \"2025-12-31T23:59:59Z\"",
+   "flag": "r0_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "2025-12-31T23:59:59Z"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "is_date_exact \"2026-01-01\" on \"2026-01-02\"",
+   "flag": "r0_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "2026-01-02"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "is_date_exact \"2026-01-01\" on \"not a date\"",
+   "flag": "r0_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "not a date"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "is_date_exact \"2026-01-01\" on null",
+   "flag": "r0_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {}
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "is_date_exact \"-7d\" on \"2026-06-08T01:00:00Z\"",
+   "flag": "r1_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "2026-06-08T01:00:00Z"
+    }
+   },
+   "expected": {
+    "value": true,
+    "reason": "condition_match",
+    "condition_index": 0
+   }
+  },
+  {
+   "name": "is_date_exact \"-7d\" on \"2026-06-09\"",
+   "flag": "r1_is_date_exact",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "2026-06-09"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "icontains_multi [\"ABC\", \"xyz\"] on \"xxabcxx\"",
+   "flag": "r2_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "xxabcxx"
+    }
+   },
+   "expected": {
+    "value": true,
+    "reason": "condition_match",
+    "condition_index": 0
+   }
+  },
+  {
+   "name": "icontains_multi [\"ABC\", \"xyz\"] on \"..XYZ..\"",
+   "flag": "r2_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "..XYZ.."
+    }
+   },
+   "expected": {
+    "value": true,
+    "reason": "condition_match",
+    "condition_index": 0
+   }
+  },
+  {
+   "name": "icontains_multi [\"ABC\", \"xyz\"] on \"abd\"",
+   "flag": "r2_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "abd"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "icontains_multi [\"ABC\", \"xyz\"] on null",
+   "flag": "r2_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {}
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "not_icontains_multi [\"ABC\", \"xyz\"] on \"abd\"",
+   "flag": "r3_not_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "abd"
+    }
+   },
+   "expected": {
+    "value": true,
+    "reason": "condition_match",
+    "condition_index": 0
+   }
+  },
+  {
+   "name": "not_icontains_multi [\"ABC\", \"xyz\"] on \"xxabcxx\"",
+   "flag": "r3_not_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "xxabcxx"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "not_icontains_multi [\"ABC\", \"xyz\"] on \"XYZ\"",
+   "flag": "r3_not_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {
+     "p": "XYZ"
+    }
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  },
+  {
+   "name": "not_icontains_multi [\"ABC\", \"xyz\"] on null",
+   "flag": "r3_not_icontains_multi",
+   "context": {
+    "distinct_id": "u1",
+    "now": "2026-06-15T12:00:00Z",
+    "person_properties": {}
+   },
+   "expected": {
+    "value": false,
+    "reason": "no_condition_match",
+    "condition_index": -1
+   }
+  }
+ ]
+}

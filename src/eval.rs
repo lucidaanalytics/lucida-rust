@@ -12,7 +12,8 @@ use crate::eval_v2::{match_v2, parse_now};
 
 /// Reason of a flag that only the server can decide (cohort filters).
 pub const REQUIRES_SERVER: &str = "requires_server";
-const UNIT: f64 = 4_503_599_627_370_496.0; // 16^13
+/// Bit pattern of `1.0_f64`: sign 0, exponent 1023, empty mantissa.
+const ONE_BITS: u64 = 0x3FF0_0000_0000_0000;
 
 /// `false`, `true` or a variant key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,14 +51,14 @@ pub struct FlagResult {
 
 /// Hash of `text` in `[0, 1)`: the first 13 hex digits of its SHA-256 over 16^13.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // 52-bit integer, exact in f64
 pub fn hash01(text: &str) -> f64 {
     let d = Sha256::digest(text.as_bytes());
     let mut n = 0u64;
     for b in &d[..7] {
         n = (n << 8) | u64::from(*b);
     }
-    (n >> 4) as f64 / UNIT
+    // 1.0's exponent with the 52-bit value as mantissa is exactly 1 + m / 16^13.
+    f64::from_bits(ONE_BITS | (n >> 4)) - 1.0
 }
 
 fn off(reason: &'static str, condition_index: i64) -> FlagResult {
@@ -307,125 +308,179 @@ fn app_context_allowed(f: &Value, ctx: &Value) -> bool {
     want.is_empty() || have.is_empty() || want.iter().any(|w| have.contains(w))
 }
 
-#[allow(clippy::too_many_lines)]
-fn evaluate(f: &Value, ctx: &Value, resolved: &HashMap<String, FlagResult>) -> FlagResult {
-    if !app_context_allowed(f, ctx) {
-        return off("app_context_excluded", -1);
-    }
-    if f.get("active").and_then(Value::as_bool) != Some(true) {
-        return off("inactive", -1);
-    }
-    if f.get("kill_switch").and_then(Value::as_bool) == Some(true) {
-        return off("kill_switch", -1);
-    }
+/// Prerequisite flags: a definite failure wins over an undecidable (server-only) one.
+fn prerequisites_gate(f: &Value, resolved: &HashMap<String, FlagResult>) -> Option<FlagResult> {
     let mut server = false;
     for p in list(f, "prerequisites") {
         let Some(r) = resolved.get(str_of(p, "flag")) else {
-            return off("prerequisite_missing", -1);
+            return Some(off("prerequisite_missing", -1));
         };
         if r.reason == REQUIRES_SERVER {
             server = true; // a definite failure elsewhere still wins
         } else if r.reason == "prerequisite_cycle"
             || !value_matches(&r.value, p.get("value").unwrap_or(&Value::Null))
         {
-            return off("prerequisite_failed", -1);
+            return Some(off("prerequisite_failed", -1));
         }
     }
-    if server {
-        return off(REQUIRES_SERVER, -1);
-    }
-    let key = bucketing_key(f, ctx);
-    let conds = list(f, "conditions");
-    let per_condition = conds
-        .iter()
-        .any(|c| c.get("aggregation").is_some_and(Value::is_object));
-    let flag_level = f.get("holdout").is_some_and(Value::is_object)
-        || f.get("namespace").is_some_and(Value::is_object);
-    if key.is_empty() && (!per_condition || flag_level) {
-        return off("no_bucketing_key", -1);
-    }
+    server.then(|| off(REQUIRES_SERVER, -1))
+}
+
+/// Flag-level holdout and namespace bucketing on the flag-level unit `key`.
+fn bucket_gates(f: &Value, key: &str) -> Option<FlagResult> {
     if let Some(h) = f.get("holdout").filter(|h| h.is_object()) {
         let pct = h.get("percentage").and_then(Value::as_f64).unwrap_or(0.0);
         if hash01(&format!("holdout.{}.{key}", str_of(h, "salt"))) * 100.0 < pct {
-            return off("holdout", -1);
+            return Some(off("holdout", -1));
         }
     }
     if let Some(ns) = f.get("namespace").filter(|n| n.is_object()) {
         let num = |k: &str| ns.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         if num("total") > 0.0 {
-            let b =
+            let bucket =
                 (hash01(&format!("namespace.{}.{key}", str_of(ns, "salt"))) * num("total")).floor();
-            if b < num("start") || b >= num("end") {
-                return off("namespace_excluded", -1);
+            if bucket < num("start") || bucket >= num("end") {
+                return Some(off("namespace_excluded", -1));
             }
         }
     }
+    None
+}
+
+/// Every check that runs before the conditions; `Ok` carries the flag-level bucketing key.
+fn flag_gates(
+    f: &Value,
+    ctx: &Value,
+    resolved: &HashMap<String, FlagResult>,
+) -> Result<String, FlagResult> {
+    if !app_context_allowed(f, ctx) {
+        return Err(off("app_context_excluded", -1));
+    }
+    if f.get("active").and_then(Value::as_bool) != Some(true) {
+        return Err(off("inactive", -1));
+    }
+    if f.get("kill_switch").and_then(Value::as_bool) == Some(true) {
+        return Err(off("kill_switch", -1));
+    }
+    if let Some(r) = prerequisites_gate(f, resolved) {
+        return Err(r);
+    }
+    let key = bucketing_key(f, ctx);
+    let per_condition = list(f, "conditions")
+        .iter()
+        .any(|c| c.get("aggregation").is_some_and(Value::is_object));
+    let flag_level = f.get("holdout").is_some_and(Value::is_object)
+        || f.get("namespace").is_some_and(Value::is_object);
+    if key.is_empty() && (!per_condition || flag_level) {
+        return Err(off("no_bucketing_key", -1));
+    }
+    match bucket_gates(f, &key) {
+        Some(r) => Err(r),
+        None => Ok(key),
+    }
+}
+
+/// What one condition decided.
+enum ConditionOutcome {
+    /// The condition's own unit has no key.
+    Skipped,
+    /// Filters or rollout did not match; try the next condition.
+    NoMatch,
+    /// The flag's result is final.
+    Decided(FlagResult),
+}
+
+/// The result for a condition whose filters and rollout matched.
+fn matched(f: &Value, cond: &Value, index: i64, ckey: &str) -> FlagResult {
+    let mut r = FlagResult {
+        value: FlagValue::Bool(true),
+        reason: "condition_match",
+        condition_index: index,
+        variant: None,
+        payload: None,
+    };
+    if str_of(f, "type") == "multivariate" && !list(f, "variants").is_empty() {
+        let v = pick_variant(f, cond, ckey);
+        let k = str_of(v, "key").to_owned();
+        (r.value, r.variant) = (FlagValue::Variant(k.clone()), Some(k));
+        r.payload = v.get("payload").filter(|p| !p.is_null()).cloned();
+    } else if str_of(f, "type") == "json" {
+        r.payload = f.get("payload").filter(|p| !p.is_null()).cloned();
+    }
+    r
+}
+
+fn evaluate_condition(
+    f: &Value,
+    cond: &Value,
+    index: i64,
+    key: &str,
+    ctx: &Value,
+    resolved: &HashMap<String, FlagResult>,
+) -> ConditionOutcome {
+    let own = cond.get("aggregation").filter(|a| a.is_object());
+    let ckey = own.map_or_else(|| key.to_owned(), |a| unit_key(a, ctx));
+    if ckey.is_empty() {
+        return ConditionOutcome::Skipped;
+    }
+    let filters = list(cond, "filters");
+    // cohort, or a flag filter on a requires_server flag: undecidable locally
+    let is_cohort = |fl: &&Value| match str_of(fl, "type") {
+        "cohort" => true,
+        "flag" => resolved
+            .get(str_of(fl, "key"))
+            .is_some_and(|r| r.reason == REQUIRES_SERVER),
+        _ => false,
+    };
+    if !filters
+        .iter()
+        .filter(|fl| !is_cohort(fl))
+        .all(|fl| filter_matches(fl, ctx, resolved))
+    {
+        return ConditionOutcome::NoMatch;
+    }
+    if filters.iter().any(|fl| is_cohort(&fl)) {
+        return ConditionOutcome::Decided(off(REQUIRES_SERVER, index));
+    }
+    // the sticky store keys on the flag-level unit
+    if own.is_none()
+        && let Some(r) = sticky(f, cond, index, ctx)
+    {
+        return ConditionOutcome::Decided(r);
+    }
+    let rollout = cond
+        .get("rollout_pct")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if hash01(&format!(
+        "{}.{}.{ckey}",
+        str_of(f, "key"),
+        str_of(f, "salt")
+    )) * 100.0
+        >= rollout
+    {
+        if f.get("early_exit").and_then(Value::as_bool) == Some(true) {
+            return ConditionOutcome::Decided(off("out_of_rollout", index));
+        }
+        return ConditionOutcome::NoMatch;
+    }
+    ConditionOutcome::Decided(matched(f, cond, index, &ckey))
+}
+
+fn evaluate(f: &Value, ctx: &Value, resolved: &HashMap<String, FlagResult>) -> FlagResult {
+    let key = match flag_gates(f, ctx, resolved) {
+        Ok(key) => key,
+        Err(r) => return r,
+    };
+    let conds = list(f, "conditions");
     let mut skipped = 0;
     for (i, cond) in conds.iter().enumerate() {
-        let i = i64::try_from(i).unwrap_or(i64::MAX);
-        let own = cond.get("aggregation").filter(|a| a.is_object());
-        let ckey = own.map_or_else(|| key.clone(), |a| unit_key(a, ctx));
-        if ckey.is_empty() {
-            skipped += 1;
-            continue;
+        let index = i64::try_from(i).unwrap_or(i64::MAX);
+        match evaluate_condition(f, cond, index, &key, ctx, resolved) {
+            ConditionOutcome::Skipped => skipped += 1,
+            ConditionOutcome::NoMatch => {}
+            ConditionOutcome::Decided(r) => return r,
         }
-        let filters = list(cond, "filters");
-        // cohort, or a flag filter on a requires_server flag: undecidable locally
-        let is_cohort = |fl: &&Value| match str_of(fl, "type") {
-            "cohort" => true,
-            "flag" => resolved
-                .get(str_of(fl, "key"))
-                .is_some_and(|r| r.reason == REQUIRES_SERVER),
-            _ => false,
-        };
-        if !filters
-            .iter()
-            .filter(|fl| !is_cohort(fl))
-            .all(|fl| filter_matches(fl, ctx, resolved))
-        {
-            continue;
-        }
-        if filters.iter().any(|fl| is_cohort(&fl)) {
-            return off(REQUIRES_SERVER, i);
-        }
-        // the sticky store keys on the flag-level unit
-        if own.is_none()
-            && let Some(r) = sticky(f, cond, i, ctx)
-        {
-            return r;
-        }
-        let rollout = cond
-            .get("rollout_pct")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0);
-        if hash01(&format!(
-            "{}.{}.{ckey}",
-            str_of(f, "key"),
-            str_of(f, "salt")
-        )) * 100.0
-            >= rollout
-        {
-            if f.get("early_exit").and_then(Value::as_bool) == Some(true) {
-                return off("out_of_rollout", i);
-            }
-            continue;
-        }
-        let mut r = FlagResult {
-            value: FlagValue::Bool(true),
-            reason: "condition_match",
-            condition_index: i,
-            variant: None,
-            payload: None,
-        };
-        if str_of(f, "type") == "multivariate" && !list(f, "variants").is_empty() {
-            let v = pick_variant(f, cond, &ckey);
-            let k = str_of(v, "key").to_owned();
-            (r.value, r.variant) = (FlagValue::Variant(k.clone()), Some(k));
-            r.payload = v.get("payload").filter(|p| !p.is_null()).cloned();
-        } else if str_of(f, "type") == "json" {
-            r.payload = f.get("payload").filter(|p| !p.is_null()).cloned();
-        }
-        return r;
     }
     off(
         if !conds.is_empty() && skipped == conds.len() {

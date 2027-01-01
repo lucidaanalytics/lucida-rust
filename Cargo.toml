@@ -3,7 +3,7 @@
 
 [package]
 name = "lucida-analytics"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99.0"
 license = "Apache-2.0"
@@ -23,8 +23,14 @@ default = ["blocking"]
 blocking = ["reqwest/blocking"]
 # AsyncClient on tokio + async reqwest.
 tokio = ["dep:tokio"]
+# DeviceClient for desktop apps: one user per device, consent gate, persisted queue encrypted with an OS-keystore key.
+client = ["blocking", "dep:aes-gcm", "dep:keyring", "dep:serde"]
 
 [dependencies]
+aes-gcm = { version = "0.10", optional = true }
+# Pure-Rust Secret Service on Linux (no libdbus).
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "async-secret-service", "async-io", "crypto-rust"] }
+serde = { version = "1", optional = true, features = ["derive"] }
 fastrand = "2"
 flate2 = "1"
 regex = "1"

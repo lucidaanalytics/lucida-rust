@@ -92,7 +92,8 @@ versions (leading `v`, `-pre`/`+build` suffix ignored, missing segments = 0); un
 - `namespace {salt, start, end, total}`: after the bucketing key check, `bucket = floor(hash("namespace", salt, key) * total)`
   (hash input `"namespace.{salt}.{key}"`); outside `[start, end)` -> value false, reason `namespace_excluded`, index -1.
 - `holdout {salt, percentage}`: checked before the namespace; `hash("holdout", salt, key) * 100 < percentage`
-  (input `"holdout.{salt}.{key}"`) -> value false, reason `holdout`, index -1.
+  (input `"holdout.{salt}.{key}"`) -> value false, reason `holdout`, index -1. With an `id` the result also
+  carries `variant` `"holdout-{id}"` (the holdout arm of experiment exposures); vectors omit `id`.
 
 ### Multi-kind contexts (`vectors_g18.json`, LC-FLG-18)
 

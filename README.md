@@ -76,6 +76,39 @@ fails (network, no definitions, quota) or the flag is unknown. `get_feature_flag
 
 `make sdk-rust`. Flag evaluation is pinned by the shared vectors in `testdata/flags`.
 
+## Desktop client (feature `client`)
+
+`DeviceClient` is the client-side SDK for desktop apps: one user per device, public key only. Tauri apps use
+[`tauri-plugin-lucida`](../tauri-plugin-lucida), which wraps it.
+
+```toml
+lucida-analytics = { version = "0.1", default-features = false, features = ["client"] }
+```
+
+```rust
+use std::time::Duration;
+use lucida::{DeviceClient, DeviceOptions, Props};
+
+let lc = DeviceClient::new("lc_pk_...", DeviceOptions { app_dir: Some(dir), ..DeviceOptions::default() });
+// consent: nothing is queued or written until this
+lc.opt_in();
+lc.identify("account-42", Props::new(), Props::new());
+lc.capture("export_finished", Props::new());
+lc.shutdown(Duration::from_secs(2)); // on quit: one send attempt, the rest stays on disk
+```
+
+- Consent is `opt_in`. Events captured before `opt_in` are dropped, not buffered. The decision is remembered.
+- `opt_out` deletes the queue, stored identity and cached flags; add `reset` to rotate the anonymous id in this run.
+  An identified person sends one `$consent_updated` (denied) record and nothing else.
+- Stored in `app_dir`: `consent` (plain) and `data` (identity, queue, cached flags), AES-256-GCM with a key in the OS
+  keystore (`keyring`; service `lucida-analytics`). Without a keystore the file is plain, readable by the owner only.
+  If an encrypted file exists and the keystore is unavailable, it is left untouched and the run stays in memory.
+- The queue holds `max_queue_size` events (1000, oldest dropped). Offline and 429/5xx keep it and back off; other
+  statuses drop the batch.
+- Flags: on-device evaluation of `local_flags`, then `POST /v1/flags`; last values are cached for the next start.
+- `before_send`, `on_error`, and `test_sink` (nothing is sent) work as on the server client.
+- Call `identify` after `opt_in`: an earlier call is remembered but its `$identify` (the anonymous link) is not sent.
+
 ---
 
 This repository is a read-only mirror of the Lucida monorepo (synced by a script, never edited by hand); releases and provenance attestations are built here by GitHub Actions. Issues are welcome, changes land upstream.

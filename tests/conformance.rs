@@ -89,6 +89,11 @@ fn ops_v2_vectors() {
 }
 
 #[test]
+fn ops_round_vectors() {
+    run("vectors_ops_round.json", 16);
+}
+
+#[test]
 fn g10_vectors() {
     run("vectors_g10.json", 15);
 }

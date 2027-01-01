@@ -6,6 +6,8 @@
 
 #[cfg(feature = "blocking")]
 mod blocking;
+#[cfg(feature = "client")]
+mod client;
 mod context;
 mod core;
 mod defcache;
@@ -22,6 +24,8 @@ mod tokio_client;
 
 #[cfg(feature = "blocking")]
 pub use blocking::Client;
+#[cfg(feature = "client")]
+pub use client::{ChangeHook, DeviceClient, DeviceOptions, Handshake};
 pub use context::{
     DISTINCT_ID_HEADER, RequestContext, SESSION_ID_HEADER, bind_context, clean_header,
     current_context, read_tracing_headers, with_context, with_fresh_context,

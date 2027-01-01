@@ -317,6 +317,7 @@ impl AsyncClient {
         opts.host = opts.host.trim_end_matches('/').into();
         let http = reqwest::Client::builder()
             .timeout(opts.timeout)
+            .user_agent(crate::core::USER_AGENT)
             .build()
             .unwrap_or_default();
         let stream_http = reqwest::Client::builder()

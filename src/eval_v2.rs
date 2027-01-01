@@ -61,10 +61,17 @@ fn parse_days(s: &str) -> Option<i64> {
     days_from_civil(digits(y, 4)?, digits(m, 2)?, digits(d, 2)?)
 }
 
+/// Whole seconds as `f64`, exact for |secs| < 2^53 (every 4-digit-year instant).
+fn secs_to_f64(secs: i64) -> f64 {
+    // an i64 shifted right by 32 always fits i32, and its low 32 bits always fit u32
+    let high = i32::try_from(secs >> 32).unwrap_or(0);
+    let low = u32::try_from(secs & 0xFFFF_FFFF).unwrap_or(0);
+    f64::from(high) * 4_294_967_296.0 + f64::from(low)
+}
+
 /// `YYYY-MM-DD` as unix seconds at UTC midnight.
-#[allow(clippy::cast_precision_loss)]
 fn parse_date(s: &str) -> Option<f64> {
-    Some((parse_days(s)? * 86_400) as f64)
+    Some(secs_to_f64(parse_days(s)? * 86_400))
 }
 
 /// RFC 3339 (`Z` or `+hh:mm` offset, optional fraction) as unix seconds.
@@ -98,8 +105,7 @@ fn parse_rfc3339(s: &str) -> Option<f64> {
     } else {
         format!("0.{frac}").parse().ok()?
     };
-    #[allow(clippy::cast_precision_loss)]
-    Some((parse_days(date)? * 86_400 + h * 3600 + m * 60 + sec - offset) as f64 + fraction)
+    Some(secs_to_f64(parse_days(date)? * 86_400 + h * 3600 + m * 60 + sec - offset) + fraction)
 }
 
 fn wall_clock() -> f64 {
@@ -164,6 +170,22 @@ fn semver_range(op: &str, want: &Value) -> Option<(Vec<u64>, Vec<u64>)> {
     Some((p, hi))
 }
 
+/// `icontains_multi` / `not_icontains_multi`: any listed string is a case-insensitive substring.
+fn contains_any(op: &str, prop: &Value, want: &Value) -> bool {
+    let (Some(s), Some(list)) = (prop.as_str(), want.as_array()) else {
+        return false;
+    };
+    if list.is_empty() {
+        return false;
+    }
+    let lower = s.to_lowercase();
+    let found = list
+        .iter()
+        .filter_map(Value::as_str)
+        .any(|w| lower.contains(&w.to_lowercase()));
+    found == (op == "icontains_multi")
+}
+
 /// Apply a v2 operator to a set property. Unknown operators never match.
 pub(crate) fn match_v2(op: &str, prop: &Value, want: &Value, now: f64) -> bool {
     match op {
@@ -193,13 +215,18 @@ pub(crate) fn match_v2(op: &str, prop: &Value, want: &Value, now: f64) -> bool {
             };
             (x >= lo && x <= hi) == (op == "between")
         }
-        "is_date_before" | "is_date_after" => {
+        "is_date_before" | "is_date_after" | "is_date_exact" => {
             match (instant(prop, now, false), instant(want, now, true)) {
                 (Some(p), Some(w)) if op == "is_date_before" => p < w,
-                (Some(p), Some(w)) => p > w,
+                (Some(p), Some(w)) if op == "is_date_after" => p > w,
+                (Some(p), Some(w)) => p
+                    .div_euclid(86_400.0)
+                    .total_cmp(&w.div_euclid(86_400.0))
+                    .is_eq(),
                 _ => false,
             }
         }
+        "icontains_multi" | "not_icontains_multi" => contains_any(op, prop, want),
         "semver_eq" | "semver_neq" | "semver_gt" | "semver_gte" | "semver_lt" | "semver_lte" => {
             let Some(c) = cmp_semver(prop, want) else {
                 return false;

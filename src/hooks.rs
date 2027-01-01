@@ -35,6 +35,14 @@ impl OnError {
     }
 }
 
+#[cfg(feature = "client")]
+impl OnError {
+    pub(crate) fn call(&self, msg: &str, events: &[Value]) {
+        // a panicking callback must not break delivery
+        let _ = catch_unwind(AssertUnwindSafe(|| (self.0)(msg, events)));
+    }
+}
+
 impl fmt::Debug for BeforeSend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("BeforeSend(..)")
@@ -89,7 +97,11 @@ pub(crate) fn build_wire(opts: &Options, shared: &Shared, e: &Event) -> Option<V
         props.insert("$geoip_disable".into(), true.into());
     }
     e.properties = props;
-    let w = wire(&e);
+    apply_before_send(opts, wire(&e))
+}
+
+/// `w` through `before_send`; a panicking hook keeps the original event.
+pub(crate) fn apply_before_send(opts: &Options, w: Value) -> Option<Value> {
     let Some(h) = &opts.before_send else {
         return Some(w);
     };

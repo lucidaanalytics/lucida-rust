@@ -17,6 +17,8 @@ use crate::identity::TestSink;
 use crate::snapshot::FlagSnapshot;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// `User-Agent` of SDK requests: the gateway counts flag requests per SDK by this product name.
+pub(crate) const USER_AGENT: &str = concat!("lucida-rust/", env!("CARGO_PKG_VERSION"));
 const MIN_GZIP_BYTES: usize = 1024;
 pub(crate) const MAX_BATCH: usize = 1000;
 
